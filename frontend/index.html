@@ -1,0 +1,1087 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>国家电网 - 输电线路无人机巡检系统 | 树线矛盾检测</title>
+    <script src="https://cdn.jsdelivr.net/npm/echarts@5.4.3/dist/echarts.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/echarts-gl@2.0.9/dist/echarts-gl.min.js"></script>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+            background: linear-gradient(135deg, #0a1628 0%, #1a2a4a 100%);
+            min-height: 100vh;
+            color: #e0e8f0;
+            overflow-x: hidden;
+        }
+        .header {
+            background: linear-gradient(90deg, #0056b3 0%, #0091d5 50%, #00c8ff 100%);
+            padding: 16px 32px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            box-shadow: 0 4px 20px rgba(0, 145, 213, 0.3);
+            position: relative;
+        }
+        .header::after {
+            content: '';
+            position: absolute;
+            bottom: 0; left: 0; right: 0;
+            height: 2px;
+            background: linear-gradient(90deg, transparent, #00ffcc, transparent);
+        }
+        .header-left {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+        }
+        .logo {
+            width: 48px; height: 48px;
+            background: #fff;
+            border-radius: 12px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-size: 24px;
+            font-weight: bold;
+            color: #0056b3;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.2);
+        }
+        .title-block h1 {
+            font-size: 22px;
+            font-weight: 700;
+            letter-spacing: 2px;
+            text-shadow: 0 2px 4px rgba(0,0,0,0.3);
+        }
+        .title-block p {
+            font-size: 12px;
+            opacity: 0.9;
+            margin-top: 2px;
+            letter-spacing: 1px;
+        }
+        .header-right {
+            display: flex;
+            align-items: center;
+            gap: 16px;
+            font-size: 13px;
+        }
+        .status-pill {
+            padding: 6px 14px;
+            background: rgba(255,255,255,0.15);
+            backdrop-filter: blur(10px);
+            border-radius: 20px;
+            border: 1px solid rgba(255,255,255,0.2);
+        }
+        .status-pill .dot {
+            display: inline-block;
+            width: 8px; height: 8px;
+            background: #00ff88;
+            border-radius: 50%;
+            margin-right: 6px;
+            animation: pulse 2s infinite;
+        }
+        @keyframes pulse {
+            0%, 100% { opacity: 1; box-shadow: 0 0 0 0 rgba(0,255,136,0.6); }
+            50% { opacity: 0.7; box-shadow: 0 0 0 6px rgba(0,255,136,0); }
+        }
+
+        .main-container {
+            display: grid;
+            grid-template-columns: 320px 1fr 360px;
+            gap: 16px;
+            padding: 16px;
+            min-height: calc(100vh - 80px);
+        }
+
+        .panel {
+            background: rgba(20, 35, 60, 0.7);
+            backdrop-filter: blur(12px);
+            border-radius: 16px;
+            border: 1px solid rgba(0, 200, 255, 0.15);
+            padding: 18px;
+            box-shadow: 0 4px 24px rgba(0, 0, 0, 0.2);
+        }
+        .panel-title {
+            font-size: 15px;
+            font-weight: 600;
+            color: #00c8ff;
+            margin-bottom: 14px;
+            padding-bottom: 10px;
+            border-bottom: 1px solid rgba(0, 200, 255, 0.2);
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .panel-title::before {
+            content: '';
+            width: 3px; height: 16px;
+            background: linear-gradient(180deg, #00c8ff, #0056b3);
+            border-radius: 2px;
+        }
+
+        .control-group { margin-bottom: 16px; }
+        .control-group label {
+            display: block;
+            font-size: 12px;
+            color: #8ab4d8;
+            margin-bottom: 6px;
+        }
+        select, input, button {
+            width: 100%;
+            padding: 9px 12px;
+            background: rgba(10, 22, 40, 0.8);
+            border: 1px solid rgba(0, 200, 255, 0.25);
+            border-radius: 8px;
+            color: #e0e8f0;
+            font-size: 13px;
+            outline: none;
+            transition: all 0.2s;
+        }
+        select:focus, input:focus {
+            border-color: #00c8ff;
+            box-shadow: 0 0 0 3px rgba(0, 200, 255, 0.15);
+        }
+        .btn {
+            cursor: pointer;
+            font-weight: 500;
+            border: none;
+            transition: all 0.2s;
+            margin-bottom: 8px;
+        }
+        .btn-primary {
+            background: linear-gradient(135deg, #0091d5, #00c8ff);
+            color: #fff;
+            box-shadow: 0 4px 12px rgba(0, 145, 213, 0.4);
+        }
+        .btn-primary:hover {
+            transform: translateY(-1px);
+            box-shadow: 0 6px 16px rgba(0, 145, 213, 0.5);
+        }
+        .btn-danger {
+            background: linear-gradient(135deg, #e74c3c, #ff6b6b);
+            color: #fff;
+            box-shadow: 0 4px 12px rgba(231, 76, 60, 0.4);
+        }
+        .btn-warning {
+            background: linear-gradient(135deg, #f39c12, #ffc107);
+            color: #1a1a2e;
+            box-shadow: 0 4px 12px rgba(243, 156, 18, 0.4);
+        }
+        .btn-success {
+            background: linear-gradient(135deg, #27ae60, #2ecc71);
+            color: #fff;
+            box-shadow: 0 4px 12px rgba(39, 174, 96, 0.4);
+        }
+
+        .stats-grid {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+            margin-bottom: 16px;
+        }
+        .stat-card {
+            background: rgba(10, 22, 40, 0.6);
+            border-radius: 10px;
+            padding: 12px;
+            border: 1px solid rgba(0, 200, 255, 0.1);
+            text-align: center;
+        }
+        .stat-card .label {
+            font-size: 11px;
+            color: #8ab4d8;
+            margin-bottom: 4px;
+        }
+        .stat-card .value {
+            font-size: 22px;
+            font-weight: 700;
+            font-family: 'Orbitron', monospace;
+        }
+        .stat-card.severe .value { color: #ff4757; text-shadow: 0 0 10px rgba(255,71,87,0.5); }
+        .stat-card.danger .value { color: #ff6b6b; text-shadow: 0 0 10px rgba(255,107,107,0.4); }
+        .stat-card.caution .value { color: #ffa502; }
+        .stat-card.normal .value { color: #2ed573; }
+
+        .task-list {
+            max-height: 260px;
+            overflow-y: auto;
+        }
+        .task-item {
+            padding: 10px 12px;
+            background: rgba(10, 22, 40, 0.5);
+            border-radius: 8px;
+            margin-bottom: 8px;
+            cursor: pointer;
+            border-left: 3px solid #34495e;
+            transition: all 0.2s;
+        }
+        .task-item:hover {
+            background: rgba(0, 145, 213, 0.15);
+            border-left-color: #00c8ff;
+        }
+        .task-item.active {
+            background: rgba(0, 145, 213, 0.25);
+            border-left-color: #00c8ff;
+        }
+        .task-name {
+            font-size: 12px;
+            font-weight: 500;
+            margin-bottom: 4px;
+        }
+        .task-meta {
+            font-size: 10px;
+            color: #8ab4d8;
+            display: flex;
+            justify-content: space-between;
+        }
+        .status-tag {
+            padding: 2px 6px;
+            border-radius: 4px;
+            font-size: 10px;
+            font-weight: 600;
+        }
+        .status-completed { background: #1e8449; color: #2ecc71; }
+        .status-processing { background: #1f618d; color: #3498db; }
+        .status-pending { background: #7d6608; color: #f1c40f; }
+        .status-failed { background: #922b21; color: #e74c3c; }
+
+        .viz-container {
+            position: relative;
+            height: calc(100vh - 120px);
+            display: flex;
+            flex-direction: column;
+        }
+        .viz-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 10px;
+        }
+        .viz-info {
+            display: flex;
+            gap: 12px;
+            font-size: 12px;
+        }
+        .viz-info .chip {
+            padding: 4px 10px;
+            background: rgba(0, 145, 213, 0.15);
+            border-radius: 12px;
+            border: 1px solid rgba(0, 200, 255, 0.2);
+        }
+        .viz-toolbar {
+            display: flex;
+            gap: 8px;
+        }
+        .viz-toolbar button {
+            width: auto;
+            padding: 6px 12px;
+            font-size: 12px;
+        }
+        #chart3d {
+            flex: 1;
+            width: 100%;
+            border-radius: 12px;
+            background: radial-gradient(ellipse at center, rgba(0, 50, 100, 0.4) 0%, rgba(10, 22, 40, 0.9) 100%);
+            border: 1px solid rgba(0, 200, 255, 0.15);
+            min-height: 400px;
+        }
+        .chart-placeholder {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100%;
+            color: #5a7a9a;
+            font-size: 14px;
+        }
+        .chart-placeholder .icon {
+            font-size: 64px;
+            margin-bottom: 16px;
+            opacity: 0.5;
+        }
+
+        .legend {
+            display: flex;
+            gap: 16px;
+            margin-top: 10px;
+            padding: 8px 12px;
+            background: rgba(10, 22, 40, 0.5);
+            border-radius: 8px;
+            font-size: 11px;
+            flex-wrap: wrap;
+        }
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+        }
+        .legend-color {
+            width: 14px; height: 14px;
+            border-radius: 3px;
+        }
+
+        .warning-list {
+            max-height: calc(100vh - 400px);
+            overflow-y: auto;
+        }
+        .warning-card {
+            padding: 12px;
+            border-radius: 10px;
+            margin-bottom: 10px;
+            border-left: 4px solid;
+            background: rgba(10, 22, 40, 0.6);
+            transition: all 0.2s;
+            cursor: pointer;
+        }
+        .warning-card:hover { transform: translateX(2px); }
+        .warning-card.severe { border-left-color: #ff4757; background: rgba(255, 71, 87, 0.08); }
+        .warning-card.danger { border-left-color: #ff6b6b; background: rgba(255, 107, 107, 0.06); }
+        .warning-card.caution { border-left-color: #ffa502; background: rgba(255, 165, 2, 0.06); }
+        .warning-card.normal { border-left-color: #2ed573; background: rgba(46, 213, 115, 0.04); }
+
+        .warning-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 6px;
+        }
+        .warning-level {
+            padding: 2px 8px;
+            border-radius: 4px;
+            font-size: 10px;
+            font-weight: 700;
+        }
+        .warning-card.severe .warning-level { background: #ff4757; color: #fff; }
+        .warning-card.danger .warning-level { background: #ff6b6b; color: #fff; }
+        .warning-card.caution .warning-level { background: #ffa502; color: #1a1a2e; }
+        .warning-card.normal .warning-level { background: #2ed573; color: #1a1a2e; }
+
+        .warning-distance {
+            font-size: 18px;
+            font-weight: 700;
+            font-family: 'Orbitron', monospace;
+            margin: 4px 0;
+        }
+        .warning-card.severe .warning-distance { color: #ff4757; }
+        .warning-card.danger .warning-distance { color: #ff6b6b; }
+        .warning-card.caution .warning-distance { color: #ffa502; }
+        .warning-card.normal .warning-distance { color: #2ed573; }
+
+        .warning-type {
+            font-size: 11px;
+            color: #b0bec5;
+            margin-bottom: 4px;
+        }
+        .warning-meta {
+            font-size: 10px;
+            color: #78909c;
+            display: flex;
+            justify-content: space-between;
+        }
+        .handled-badge {
+            display: inline-block;
+            padding: 1px 6px;
+            background: #27ae60;
+            color: #fff;
+            border-radius: 3px;
+            font-size: 9px;
+        }
+
+        .empty-state {
+            text-align: center;
+            padding: 30px 12px;
+            color: #5a7a9a;
+            font-size: 12px;
+        }
+        .empty-state .icon { font-size: 40px; margin-bottom: 8px; opacity: 0.5; }
+
+        .config-row {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 8px;
+            margin-bottom: 10px;
+        }
+        .config-row label { font-size: 11px; }
+        .config-row input { padding: 7px 8px; font-size: 12px; }
+
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: rgba(10, 22, 40, 0.3); }
+        ::-webkit-scrollbar-thumb { background: rgba(0, 200, 255, 0.3); border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: rgba(0, 200, 255, 0.5); }
+
+        .modal-overlay {
+            position: fixed; top:0; left:0; right:0; bottom:0;
+            background: rgba(0,0,0,0.7);
+            display: none;
+            align-items: center;
+            justify-content: center;
+            z-index: 1000;
+        }
+        .modal-overlay.active { display: flex; }
+        .modal {
+            background: linear-gradient(135deg, #14233c, #1a2a4a);
+            border-radius: 16px;
+            padding: 24px;
+            border: 1px solid rgba(0, 200, 255, 0.25);
+            box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+            max-width: 480px;
+            width: 90%;
+        }
+        .modal h3 { color: #00c8ff; margin-bottom: 16px; }
+        .modal .detail-row {
+            display: flex;
+            justify-content: space-between;
+            padding: 8px 0;
+            border-bottom: 1px solid rgba(0,200,255,0.1);
+            font-size: 13px;
+        }
+        .modal .detail-row .k { color: #8ab4d8; }
+        .modal .detail-row .v { font-weight: 600; }
+        .modal-actions {
+            display: flex;
+            gap: 10px;
+            margin-top: 18px;
+        }
+
+        .toast {
+            position: fixed;
+            top: 90px;
+            right: 20px;
+            padding: 12px 20px;
+            background: rgba(0, 145, 213, 0.95);
+            color: #fff;
+            border-radius: 8px;
+            box-shadow: 0 4px 16px rgba(0,0,0,0.3);
+            z-index: 2000;
+            animation: slideIn 0.3s ease;
+            font-size: 13px;
+        }
+        .toast.error { background: rgba(231, 76, 60, 0.95); }
+        .toast.success { background: rgba(39, 174, 96, 0.95); }
+        @keyframes slideIn {
+            from { transform: translateX(400px); opacity: 0; }
+            to { transform: translateX(0); opacity: 1; }
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <div class="header-left">
+            <div class="logo">SG</div>
+            <div class="title-block">
+                <h1>输电线路无人机智能巡检系统</h1>
+                <p>树线矛盾检测 · 三维净空距离计算 · 红外激光点云分析</p>
+            </div>
+        </div>
+        <div class="header-right">
+            <div class="status-pill"><span class="dot"></span>系统运行中</div>
+            <div class="status-pill" id="currentTime">--:--:--</div>
+        </div>
+    </div>
+
+    <div class="main-container">
+        <div class="panel left-panel">
+            <div class="panel-title">巡检任务管理</div>
+
+            <div class="control-group">
+                <label>一键生成模拟数据</label>
+                <div class="config-row">
+                    <div>
+                        <label>树木数量</label>
+                        <input type="number" id="numTrees" value="5" min="1" max="20">
+                    </div>
+                    <div>
+                        <label>危险树木数</label>
+                        <input type="number" id="dangerTrees" value="1" min="0" max="5">
+                    </div>
+                </div>
+                <button class="btn btn-primary" onclick="generateMockData()">生成模拟数据并处理</button>
+            </div>
+
+            <div class="panel-title">处理参数配置</div>
+            <div class="config-row">
+                <div>
+                    <label>降噪强度</label>
+                    <input type="number" id="denoiseStrength" value="1.0" step="0.1" min="0.1" max="3">
+                </div>
+                <div>
+                    <label>电压等级</label>
+                    <select id="voltageLevel">
+                        <option value="110kV">110kV</option>
+                        <option value="220kV" selected>220kV</option>
+                        <option value="330kV">330kV</option>
+                        <option value="500kV">500kV</option>
+                        <option value="750kV">750kV</option>
+                        <option value="1000kV">1000kV</option>
+                    </select>
+                </div>
+            </div>
+            <div class="config-row">
+                <div>
+                    <label>最小树木高度</label>
+                    <input type="number" id="minTreeHeight" value="2.0" step="0.5" min="0.5">
+                </div>
+                <div>
+                    <label>杂草最大高度</label>
+                    <input type="number" id="maxWeedHeight" value="1.5" step="0.1" min="0.1">
+                </div>
+            </div>
+
+            <div class="panel-title">巡检任务列表</div>
+            <div class="task-list" id="taskList">
+                <div class="empty-state"><div class="icon">📋</div>暂无巡检任务<br>点击上方按钮生成模拟数据</div>
+            </div>
+        </div>
+
+        <div class="panel viz-container">
+            <div class="viz-header">
+                <div>
+                    <div class="panel-title" style="margin-bottom:8px;padding:0;border:none;">三维立体可视化 · 树线矛盾检测</div>
+                </div>
+                <div class="viz-info">
+                    <span class="chip" id="chipPoints">点云数: --</span>
+                    <span class="chip" id="chipLines">电线: --</span>
+                    <span class="chip" id="chipTrees">树木: --</span>
+                </div>
+                <div class="viz-toolbar">
+                    <button class="btn btn-warning" onclick="refreshTasks()" style="width:auto;">刷新列表</button>
+                    <button class="btn btn-success" onclick="handleAllWarnings()" style="width:auto;" id="handleAllBtn">一键处置预警</button>
+                </div>
+            </div>
+            <div id="chart3d">
+                <div class="chart-placeholder" id="chartPlaceholder">
+                    <div class="icon">🛰️</div>
+                    <div>暂无三维可视化数据</div>
+                    <div style="font-size:12px;margin-top:8px;color:#4a6a8a;">请先选择或生成一个巡检任务</div>
+                </div>
+            </div>
+            <div class="legend">
+                <div class="legend-item"><div class="legend-color" style="background:#ff4757;"></div>A相高压线</div>
+                <div class="legend-item"><div class="legend-color" style="background:#ffa502;"></div>B相高压线</div>
+                <div class="legend-item"><div class="legend-color" style="background:#2ed573;"></div>C相高压线</div>
+                <div class="legend-item"><div class="legend-color" style="background:#27ae60;"></div>树木点云</div>
+                <div class="legend-item"><div class="legend-color" style="background:rgba(255,71,87,0.8);"></div>危险预警连线</div>
+                <div class="legend-item"><div class="legend-color" style="background:rgba(255,165,2,0.7);"></div>注意预警连线</div>
+            </div>
+        </div>
+
+        <div class="panel right-panel">
+            <div class="panel-title">风险概览</div>
+            <div class="stats-grid">
+                <div class="stat-card severe">
+                    <div class="label">严重预警</div>
+                    <div class="value" id="statSevere">0</div>
+                </div>
+                <div class="stat-card danger">
+                    <div class="label">危险预警</div>
+                    <div class="value" id="statDanger">0</div>
+                </div>
+                <div class="stat-card caution">
+                    <div class="label">注意预警</div>
+                    <div class="value" id="statCaution">0</div>
+                </div>
+                <div class="stat-card normal">
+                    <div class="label">安全状态</div>
+                    <div class="value" id="statNormal">0</div>
+                </div>
+            </div>
+
+            <div class="panel-title" style="margin-top:8px;">安全预警详情</div>
+            <div class="warning-list" id="warningList">
+                <div class="empty-state"><div class="icon">⚠️</div>暂无预警数据</div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal-overlay" id="warningModal">
+        <div class="modal">
+            <h3>预警详情</h3>
+            <div id="modalContent"></div>
+            <div class="modal-actions">
+                <button class="btn btn-success" onclick="handleCurrentWarning()">标记已处理</button>
+                <button class="btn btn-primary" onclick="closeModal()" style="background:#34495e;">关闭</button>
+            </div>
+        </div>
+    </div>
+
+<script>
+const API_BASE = '';
+let currentChart = null;
+let currentInspectionId = null;
+let currentWarningId = null;
+let allWarnings = [];
+
+function updateTime() {
+    const now = new Date();
+    document.getElementById('currentTime').textContent = now.toLocaleString('zh-CN');
+}
+setInterval(updateTime, 1000);
+updateTime();
+
+function showToast(msg, type='') {
+    const toast = document.createElement('div');
+    toast.className = 'toast ' + type;
+    toast.textContent = msg;
+    document.body.appendChild(toast);
+    setTimeout(() => toast.remove(), 3000);
+}
+
+async function generateMockData() {
+    const numTrees = parseInt(document.getElementById('numTrees').value) || 5;
+    const dangerTrees = parseInt(document.getElementById('dangerTrees').value) || 1;
+
+    showToast('正在生成模拟巡检数据...');
+
+    try {
+        const resp = await fetch(`${API_BASE}/api/inspection/generate-mock?num_trees=${numTrees}&dangerous_tree_count=${dangerTrees}`, {
+            method: 'POST'
+        });
+        const data = await resp.json();
+
+        if (data.inspection_id) {
+            showToast('模拟数据生成成功，开始处理...', 'success');
+            await processInspection(data.inspection_id);
+        }
+    } catch (e) {
+        showToast('生成失败: ' + e.message, 'error');
+    }
+}
+
+async function processInspection(id) {
+    const config = {
+        denoise_strength: parseFloat(document.getElementById('denoiseStrength').value) || 1.0,
+        min_tree_height: parseFloat(document.getElementById('minTreeHeight').value) || 2.0,
+        max_weed_height: parseFloat(document.getElementById('maxWeedHeight').value) || 1.5,
+        bird_filter_radius: 0.5,
+        min_bird_cluster: 3,
+        voltage_level: document.getElementById('voltageLevel').value,
+    };
+
+    try {
+        const resp = await fetch(`${API_BASE}/api/inspection/${id}/process`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(config)
+        });
+        const data = await resp.json();
+
+        if (data.status === 'completed') {
+            showToast(`处理完成! ${data.line_count}条线路, ${data.tree_cluster_count}棵树木, ${data.warning_count}个预警`, 'success');
+            await refreshTasks();
+            await loadInspection(id);
+        } else {
+            showToast('处理中，请稍后刷新查看', 'success');
+            await refreshTasks();
+        }
+    } catch (e) {
+        showToast('处理失败: ' + e.message, 'error');
+    }
+}
+
+async function refreshTasks() {
+    try {
+        const resp = await fetch(`${API_BASE}/api/inspection/list?limit=50`);
+        const records = await resp.json();
+        renderTaskList(records);
+    } catch (e) {
+        showToast('加载任务列表失败', 'error');
+    }
+}
+
+function renderTaskList(records) {
+    const container = document.getElementById('taskList');
+    if (!records || records.length === 0) {
+        container.innerHTML = '<div class="empty-state"><div class="icon">📋</div>暂无巡检任务</div>';
+        return;
+    }
+
+    container.innerHTML = records.map(r => {
+        const statusClass = 'status-' + r.status;
+        const statusText = {
+            'pending': '待处理',
+            'processing': '处理中',
+            'completed': '已完成',
+            'failed': '失败'
+        }[r.status] || r.status;
+
+        return `
+            <div class="task-item ${r.id === currentInspectionId ? 'active' : ''}" onclick="onTaskClick(${r.id}, '${r.status}')">
+                <div class="task-name">${r.task_name.substring(0, 28)}...</div>
+                <div class="task-meta">
+                    <span>${r.line_name} | 点云:${r.total_points}</span>
+                    <span class="status-tag ${statusClass}">${statusText}</span>
+                </div>
+                <div class="task-meta" style="margin-top:3px;">
+                    <span style="color:#ff9999;">预警:${r.warning_count}</span>
+                    <span>${new Date(r.inspection_time).toLocaleString('zh-CN', {month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit'})}</span>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+function onTaskClick(id, status) {
+    if (status === 'pending' || status === 'processing') {
+        if (status === 'pending') {
+            if (confirm('该任务尚未处理，是否立即启动处理流程？')) {
+                processInspection(id);
+            }
+        } else {
+            showToast('任务正在处理中，请稍后再试...');
+        }
+        return;
+    }
+    loadInspection(id);
+}
+
+async function loadInspection(id) {
+    currentInspectionId = id;
+    document.querySelectorAll('.task-item').forEach(el => el.classList.remove('active'));
+    refreshTasks();
+
+    try {
+        const resp = await fetch(`${API_BASE}/api/inspection/${id}/visualization`);
+        const data = await resp.json();
+
+        document.getElementById('chipPoints').textContent = `点云数: ${data.statistics.filtered_points || 0}`;
+        document.getElementById('chipLines').textContent = `电线: ${data.statistics.line_count}相`;
+        document.getElementById('chipTrees').textContent = `树木: ${data.statistics.tree_count}棵`;
+
+        document.getElementById('statSevere').textContent = data.statistics.severe_count || 0;
+        document.getElementById('statDanger').textContent = data.statistics.danger_count || 0;
+        document.getElementById('statCaution').textContent = data.statistics.caution_count || 0;
+        document.getElementById('statNormal').textContent = data.statistics.normal_count || 0;
+
+        allWarnings = data.warnings || [];
+        renderWarningList(allWarnings);
+
+        document.getElementById('chartPlaceholder')?.remove();
+        render3DChart(data);
+    } catch (e) {
+        showToast('加载数据失败: ' + e.message, 'error');
+    }
+}
+
+function renderWarningList(warnings) {
+    const container = document.getElementById('warningList');
+    if (!warnings || warnings.length === 0) {
+        container.innerHTML = '<div class="empty-state"><div class="icon">✅</div>暂无预警，线路状态良好</div>';
+        return;
+    }
+
+    const sorted = [...warnings].sort((a, b) => {
+        const order = { severe: 0, danger: 1, caution: 2, normal: 3 };
+        return (order[a.warning_level] || 99) - (order[b.warning_level] || 99);
+    });
+
+    container.innerHTML = sorted.map(w => {
+        const marginText = w.margin >= 0 ? `裕度:${w.margin.toFixed(2)}m` : `不足:${Math.abs(w.margin).toFixed(2)}m`;
+        const levelText = { severe: '严重', danger: '危险', caution: '注意', normal: '安全' }[w.warning_level];
+
+        return `
+            <div class="warning-card ${w.warning_level}" onclick="openWarningModal(${w.id})">
+                <div class="warning-header">
+                    <span class="warning-level">${levelText}</span>
+                    ${w.is_handled ? '<span class="handled-badge">已处置</span>' : ''}
+                </div>
+                <div class="warning-type">${w.warning_type}</div>
+                <div class="warning-distance">
+                    ${w.clearance_distance?.toFixed(2) || '--'}m
+                    <span style="font-size:11px;color:#78909c;font-weight:400;">/ ${w.safety_threshold?.toFixed(1)}m</span>
+                </div>
+                <div class="warning-meta">
+                    <span>${w.power_line_phase || '-'}相 · 树#${w.tree_cluster_id ?? '-'}</span>
+                    <span>${marginText}</span>
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+function render3DChart(data) {
+    if (currentChart) {
+        currentChart.dispose();
+    }
+
+    const chartDom = document.getElementById('chart3d');
+    currentChart = echarts.init(chartDom);
+
+    const series = [];
+    const lineColors = {
+        'A': '#ff4757',
+        'B': '#ffa502',
+        'C': '#2ed573',
+        'D': '#1e90ff',
+        'E': '#a855f7',
+    };
+
+    const bounds = data.bounds || {};
+    const rangeX = (bounds.x_max || 200) - (bounds.x_min || 0);
+    const rangeY = (bounds.y_max || 80) - (bounds.y_min || 0);
+    const rangeZ = (bounds.z_max || 30) - (bounds.z_min || 0);
+    const maxRange = Math.max(rangeX, rangeY, rangeZ, 1);
+
+    (data.power_lines || []).forEach(line => {
+        const pts = line.points || [];
+        if (pts.length < 2) return;
+
+        series.push({
+            type: 'line3D',
+            name: `${line.phase}相高压线`,
+            coordinateSystem: 'cartesian3D',
+            lineStyle: {
+                width: 4,
+                color: lineColors[line.phase] || '#00c8ff',
+                opacity: 0.95,
+            },
+            data: pts,
+        });
+    });
+
+    (data.tree_clusters || []).forEach((tree, idx) => {
+        const pts = tree.points || [];
+        if (pts.length === 0) return;
+
+        const sampling = Math.max(1, Math.floor(pts.length / 150));
+        const sampled = pts.filter((_, i) => i % sampling === 0);
+
+        series.push({
+            type: 'scatter3D',
+            name: `树木#${idx}`,
+            coordinateSystem: 'cartesian3D',
+            symbolSize: 4,
+            itemStyle: {
+                color: `hsl(${100 + (idx * 17) % 60}, 65%, 45%)`,
+                opacity: 0.85,
+            },
+            data: sampled,
+        });
+    });
+
+    const dangerousWarnings = (data.warnings || []).filter(w =>
+        w.warning_level === 'severe' || w.warning_level === 'danger'
+    );
+    const cautionWarnings = (data.warnings || []).filter(w => w.warning_level === 'caution');
+
+    dangerousWarnings.forEach((w, idx) => {
+        if (w.closest_line_point && w.closest_tree_point) {
+            series.push({
+                type: 'line3D',
+                name: `危险距离#${idx + 1}`,
+                coordinateSystem: 'cartesian3D',
+                lineStyle: {
+                    width: 3,
+                    color: 'rgba(255, 71, 87, 0.9)',
+                    type: 'solid',
+                },
+                effect: {
+                    show: true,
+                    period: 4,
+                    trailWidth: 0.5,
+                    trailLength: 0.3,
+                    trailOpacity: 1,
+                    symbol: 'arrow',
+                    symbolSize: 8,
+                },
+                data: [w.closest_tree_point, w.closest_line_point],
+            });
+
+            series.push({
+                type: 'scatter3D',
+                name: `最近点标记`,
+                coordinateSystem: 'cartesian3D',
+                symbolSize: 12,
+                itemStyle: {
+                    color: '#ff4757',
+                    opacity: 1,
+                },
+                label: {
+                    show: true,
+                    formatter: `${w.clearance_distance?.toFixed(2) || ''}m`,
+                    textStyle: { color: '#fff', fontSize: 11, backgroundColor: 'rgba(255,71,87,0.8)', padding: [2,4], borderRadius: 3 },
+                    position: 'top',
+                },
+                data: [
+                    [(w.closest_line_point[0] + w.closest_tree_point[0])/2,
+                     (w.closest_line_point[1] + w.closest_tree_point[1])/2,
+                     (w.closest_line_point[2] + w.closest_tree_point[2])/2],
+                ],
+            });
+        }
+    });
+
+    cautionWarnings.forEach((w, idx) => {
+        if (w.closest_line_point && w.closest_tree_point) {
+            series.push({
+                type: 'line3D',
+                name: `注意距离#${idx + 1}`,
+                coordinateSystem: 'cartesian3D',
+                lineStyle: {
+                    width: 2,
+                    color: 'rgba(255, 165, 2, 0.7)',
+                    type: 'dashed',
+                },
+                data: [w.closest_tree_point, w.closest_line_point],
+            });
+        }
+    });
+
+    const option = {
+        backgroundColor: 'transparent',
+        tooltip: {
+            formatter: (params) => {
+                if (params.seriesType === 'scatter3D') {
+                    const d = params.value;
+                    return `${params.seriesName}<br/>X: ${d[0]?.toFixed(2)}<br/>Y: ${d[1]?.toFixed(2)}<br/>Z: ${d[2]?.toFixed(2)}`;
+                }
+                if (params.seriesType === 'line3D') {
+                    return params.seriesName;
+                }
+                return '';
+            },
+        },
+        xAxis3D: {
+            type: 'value',
+            name: 'X (m)',
+            nameTextStyle: { color: '#8ab4d8', fontSize: 11 },
+            axisLine: { lineStyle: { color: 'rgba(0,200,255,0.4)' } },
+            axisLabel: { color: '#8ab4d8', fontSize: 10 },
+            splitLine: { lineStyle: { color: 'rgba(0,200,255,0.1)' } },
+        },
+        yAxis3D: {
+            type: 'value',
+            name: 'Y (m)',
+            nameTextStyle: { color: '#8ab4d8', fontSize: 11 },
+            axisLine: { lineStyle: { color: 'rgba(0,200,255,0.4)' } },
+            axisLabel: { color: '#8ab4d8', fontSize: 10 },
+            splitLine: { lineStyle: { color: 'rgba(0,200,255,0.1)' } },
+        },
+        zAxis3D: {
+            type: 'value',
+            name: 'Z 高度(m)',
+            nameTextStyle: { color: '#8ab4d8', fontSize: 11 },
+            axisLine: { lineStyle: { color: 'rgba(0,200,255,0.4)' } },
+            axisLabel: { color: '#8ab4d8', fontSize: 10 },
+            splitLine: { lineStyle: { color: 'rgba(0,200,255,0.1)' } },
+        },
+        grid3D: {
+            boxWidth: rangeX / maxRange * 180,
+            boxDepth: rangeY / maxRange * 180,
+            boxHeight: rangeZ / maxRange * 120,
+            viewControl: {
+                projection: 'perspective',
+                autoRotate: false,
+                distance: 250,
+                alpha: 25,
+                beta: 40,
+            },
+            light: {
+                main: { intensity: 1.2, shadow: true, alpha: 40, beta: 40 },
+                ambient: { intensity: 0.4 },
+            },
+            postEffect: {
+                enable: true,
+                SSAO: { enable: true, quality: 'medium', radius: 2 },
+                bloom: { enable: true, bloomIntensity: 0.3 },
+            },
+            environment: 'auto',
+        },
+        series: series,
+    };
+
+    currentChart.setOption(option);
+    window.addEventListener('resize', () => currentChart && currentChart.resize());
+}
+
+async function openWarningModal(warningId) {
+    try {
+        const resp = await fetch(`${API_BASE}/api/warnings/${warningId}`);
+        const data = await resp.json();
+        currentWarningId = warningId;
+        const w = data.warning;
+
+        const levelText = { severe: '🔴 严重', danger: '🟠 危险', caution: '🟡 注意', normal: '🟢 安全' }[w.warning_level];
+
+        document.getElementById('modalContent').innerHTML = `
+            <div class="detail-row"><span class="k">预警等级</span><span class="v" style="color:${{severe:'#ff4757',danger:'#ff6b6b',caution:'#ffa502',normal:'#2ed573'}[w.warning_level]}">${levelText}</span></div>
+            <div class="detail-row"><span class="k">预警类型</span><span class="v">${w.warning_type || '-'}</span></div>
+            <div class="detail-row"><span class="k">所属任务</span><span class="v" style="font-size:12px;">${w.task_name || '-'}</span></div>
+            <div class="detail-row"><span class="k">线路/杆塔</span><span class="v">${w.line_name || '-'} ${w.tower_range || ''}</span></div>
+            <div class="detail-row"><span class="k">涉及相别</span><span class="v">${w.power_line_phase || '-'}相</span></div>
+            <div class="detail-row"><span class="k">树木聚类</span><span class="v">#${w.tree_cluster_id ?? '-'}</span></div>
+            <div class="detail-row"><span class="k">三维净空距离</span><span class="v" style="font-size:18px;font-family:monospace;">${w.clearance_distance?.toFixed(3) || '-'} m</span></div>
+            <div class="detail-row"><span class="k">安全阈值</span><span class="v">${w.safety_threshold?.toFixed(1) || '-'} m</span></div>
+            <div class="detail-row"><span class="k">距离裕度</span><span class="v" style="color:${(w.margin||0)>=0?'#2ed573':'#ff4757'};">${w.margin?.toFixed(3) || '-'} m</span></div>
+            <div class="detail-row"><span class="k">处置状态</span><span class="v">${w.is_handled ? `✅ 已处置 (${w.handler || '-'})` : '⏳ 待处置'}</span></div>
+            <div class="detail-row"><span class="k">创建时间</span><span class="v" style="font-size:12px;">${w.created_at ? new Date(w.created_at).toLocaleString('zh-CN') : '-'}</span></div>
+            <div style="margin-top:12px;padding:10px;background:rgba(0,0,0,0.3);border-radius:8px;font-size:12px;line-height:1.6;color:#b0bec5;">
+                <strong style="color:#00c8ff;">处置建议：</strong><br>${w.suggestion || '暂无建议'}
+            </div>
+        `;
+
+        document.getElementById('warningModal').classList.add('active');
+    } catch (e) {
+        showToast('加载预警详情失败', 'error');
+    }
+}
+
+function closeModal() {
+    document.getElementById('warningModal').classList.remove('active');
+    currentWarningId = null;
+}
+
+async function handleCurrentWarning() {
+    if (!currentWarningId) return;
+    const handler = prompt('请输入处理人姓名:');
+    if (!handler) return;
+
+    try {
+        const resp = await fetch(`${API_BASE}/api/warnings/${currentWarningId}/handle`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ handler })
+        });
+        const data = await resp.json();
+        showToast(data.message || '处置成功', 'success');
+        closeModal();
+        if (currentInspectionId) loadInspection(currentInspectionId);
+    } catch (e) {
+        showToast('处置失败: ' + e.message, 'error');
+    }
+}
+
+async function handleAllWarnings() {
+    if (!allWarnings || allWarnings.length === 0) {
+        showToast('暂无预警需要处置');
+        return;
+    }
+    const unhandled = allWarnings.filter(w => !w.is_handled);
+    if (unhandled.length === 0) {
+        showToast('所有预警已处置完毕', 'success');
+        return;
+    }
+    if (!confirm(`即将批量处置 ${unhandled.length} 条预警，确认继续？`)) return;
+    const handler = prompt('请输入批量处理人姓名:');
+    if (!handler) return;
+
+    let success = 0;
+    for (const w of unhandled) {
+        try {
+            await fetch(`${API_BASE}/api/warnings/${w.id}/handle`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ handler })
+            });
+            success++;
+        } catch (e) {}
+    }
+    showToast(`批量处置完成: ${success}/${unhandled.length}`, 'success');
+    if (currentInspectionId) loadInspection(currentInspectionId);
+}
+
+window.addEventListener('DOMContentLoaded', () => {
+    refreshTasks();
+});
+</script>
+</body>
+</html>
