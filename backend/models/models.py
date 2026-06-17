@@ -61,6 +61,7 @@ class TreeCluster(Base):
     id = Column(Integer, primary_key=True, index=True)
     inspection_id = Column(Integer, ForeignKey("inspection_records.id"), nullable=False)
     cluster_id = Column(Integer, comment="聚类编号")
+    tree_global_id = Column(String(100), comment="树木全局唯一标识（跨巡检匹配用，基于位置和特征）")
     point_count = Column(Integer, default=0, comment="该树木点云数量")
     center_x = Column(Float, comment="中心点X坐标(m)")
     center_y = Column(Float, comment="中心点Y坐标(m)")
@@ -69,9 +70,17 @@ class TreeCluster(Base):
     tree_height = Column(Float, comment="树木高度(m)")
     crown_radius = Column(Float, comment="树冠半径(m)")
     species = Column(String(50), comment="树种（推断）")
+    avg_growth_rate = Column(Float, comment="估算年均生长速度(m/年)")
+    predicted_height_3m = Column(Float, comment="预测3个月后高度(m)")
+    predicted_height_6m = Column(Float, comment="预测6个月后高度(m)")
+    predicted_clearance_3m = Column(Float, comment="预测3个月后净空距离(m)")
+    predicted_clearance_6m = Column(Float, comment="预测6个月后净空距离(m)")
+    is_future_dangerous = Column(Boolean, default=False, comment="是否未来有风险")
+    risk_progression_months = Column(Integer, comment="预计多少个月后到达危险阈值")
 
     inspection = relationship("InspectionRecord", back_populates="tree_clusters")
     tree_points = relationship("TreePoint", back_populates="tree_cluster", cascade="all, delete-orphan")
+    growth_history = relationship("TreeGrowthHistory", back_populates="tree_cluster", cascade="all, delete-orphan")
 
 
 class TreePoint(Base):
@@ -84,6 +93,29 @@ class TreePoint(Base):
     z = Column(Float, nullable=False, comment="Z坐标(m)")
 
     tree_cluster = relationship("TreeCluster", back_populates="tree_points")
+
+
+class TreeGrowthHistory(Base):
+    __tablename__ = "tree_growth_history"
+
+    id = Column(Integer, primary_key=True, index=True)
+    tree_global_id = Column(String(100), index=True, comment="树木全局唯一标识")
+    tree_cluster_id = Column(Integer, ForeignKey("tree_clusters.id"), comment="关联的树木聚类ID")
+    inspection_id = Column(Integer, ForeignKey("inspection_records.id"), comment="关联巡检记录ID")
+    inspection_date = Column(DateTime(timezone=True), comment="巡检日期")
+    tree_height = Column(Float, comment="树木高度(m)")
+    top_z = Column(Float, comment="树梢高度(m)")
+    base_z = Column(Float, comment="树基高度(m)")
+    crown_radius = Column(Float, comment="树冠半径(m)")
+    center_x = Column(Float, comment="中心点X坐标(m)")
+    center_y = Column(Float, comment="中心点Y坐标(m)")
+    clearance_distance = Column(Float, comment="当时的净空距离(m)")
+    weather = Column(String(50), comment="当时天气")
+    temperature = Column(Float, comment="当时温度(℃)")
+    note = Column(Text, comment="备注")
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    tree_cluster = relationship("TreeCluster", back_populates="growth_history")
 
 
 class SafetyWarning(Base):

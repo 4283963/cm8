@@ -18,6 +18,8 @@ from backend.algorithms.distance_calculator import (
     get_available_safety_thresholds,
 )
 from backend.algorithms.mock_generator import MockInspectionDataGenerator
+from backend.routers.tree_growth_router import save_growth_history_for_inspection, _convert_numpy_to_native
+from backend.algorithms.tree_growth_predictor import TreeGrowthPredictor
 
 router = APIRouter(prefix="/api/inspection", tags=["巡检管理"])
 
@@ -298,6 +300,13 @@ def process_inspection(
             except Exception as e:
                 processing_warnings.append(f"保存预警数据失败: {e}")
 
+        try:
+            history_saved = save_growth_history_for_inspection(inspection_id, db)
+            if history_saved > 0:
+                processing_warnings.append(f"已保存{history_saved}条树木生长历史记录")
+        except Exception as e:
+            processing_warnings.append(f"保存生长历史失败: {e}")
+
         if processing_warnings:
             record.status = "completed_with_warnings"
             record.remark = f"处理完成，有{len(processing_warnings)}条警告: {'; '.join(processing_warnings[:3])}"
@@ -544,24 +553,61 @@ def get_visualization_data(inspection_id: int, db: Session = Depends(get_db)):
     else:
         bounds = {"x_min": 0, "x_max": 100, "y_min": 0, "y_max": 100, "z_min": 0, "z_max": 50}
 
-    return {
+    future_predictions = []
+    try:
+        from backend.routers.tree_growth_router import get_all_tree_predictions_for_inspection
+        pred_result = get_all_tree_predictions_for_inspection(inspection_id, db)
+        future_predictions = pred_result.get("predictions", [])
+        future_danger_count = pred_result.get("future_danger_count", 0)
+    except Exception as e:
+        logger = __import__("logging").getLogger(__name__)
+        logger.warning(f"获取生长预测失败，可视化降级: {e}")
+        future_predictions = []
+        future_danger_count = 0
+
+    extended_tree_data = []
+    for i, tc in enumerate(tree_clusters):
+        td = tree_data[i] if i < len(tree_data) else {}
+        pred_match = None
+        for fp in future_predictions:
+            if fp.get("tree_cluster_id") == tc.id:
+                pred_match = fp
+                break
+        if pred_match:
+            td["prediction"] = {
+                "current_height": pred_match["current_height"],
+                "predicted_3m": pred_match["predicted_3m"],
+                "predicted_6m": pred_match["predicted_6m"],
+                "predicted_12m": pred_match["predicted_12m"],
+                "avg_growth_rate": pred_match["avg_growth_rate"],
+                "monthly_growth_rate": pred_match["monthly_growth_rate"],
+                "is_future_dangerous": pred_match["is_future_dangerous"],
+                "future_predictions": pred_match.get("future_predictions", []),
+                "suggestion": pred_match.get("suggestion"),
+            }
+        extended_tree_data.append(td)
+
+    result = {
         "inspection_id": inspection_id,
         "task_name": record.task_name,
         "line_name": record.line_name,
         "power_lines": line_data,
-        "tree_clusters": tree_data,
+        "tree_clusters": extended_tree_data,
         "warnings": warning_data,
+        "future_predictions": future_predictions,
         "bounds": bounds,
         "statistics": {
             "total_points": record.total_points,
             "filtered_points": record.filtered_points,
             "line_count": len(line_data),
-            "tree_count": len(tree_data),
+            "tree_count": len(extended_tree_data),
             "severe_count": sum(1 for w in warnings if w.warning_level == "severe"),
             "danger_count": sum(1 for w in warnings if w.warning_level == "danger"),
             "caution_count": sum(1 for w in warnings if w.warning_level == "caution"),
+            "future_danger_count": future_danger_count,
         },
     }
+    return _convert_numpy_to_native(result)
 
 
 @router.post("/generate-mock", response_model=dict)

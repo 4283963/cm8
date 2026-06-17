@@ -562,6 +562,8 @@
                 <div class="legend-item"><div class="legend-color" style="background:#27ae60;"></div>树木点云</div>
                 <div class="legend-item"><div class="legend-color" style="background:rgba(255,71,87,0.8);"></div>危险预警连线</div>
                 <div class="legend-item"><div class="legend-color" style="background:rgba(255,165,2,0.7);"></div>注意预警连线</div>
+                <div class="legend-item"><div class="legend-color" style="background:repeating-linear-gradient(90deg,#a855f7,#a855f7 4px,transparent 4px,transparent 8px);"></div>未来3月生长预测</div>
+                <div class="legend-item"><div class="legend-color" style="background:repeating-linear-gradient(90deg,#ec4899,#ec4899 4px,transparent 4px,transparent 8px);"></div>未来6月危险交点</div>
             </div>
         </div>
 
@@ -584,11 +586,22 @@
                     <div class="label">安全状态</div>
                     <div class="value" id="statNormal">0</div>
                 </div>
+                <div class="stat-card" style="background: linear-gradient(135deg, rgba(168,85,247,0.15), rgba(236,72,153,0.15)); border-color: rgba(168,85,247,0.3); grid-column: span 2;">
+                    <div class="label" style="color:#d8b4fe;">潜在生长风险（预测）</div>
+                    <div class="value" id="statFutureDanger" style="color:#a855f7; text-shadow: 0 0 10px rgba(168,85,247,0.4);">0</div>
+                </div>
             </div>
 
             <div class="panel-title" style="margin-top:8px;">安全预警详情</div>
+            <div style="display:flex;gap:8px;margin-bottom:10px;">
+                <button class="btn" id="tabWarnings" onclick="switchTab('warnings')" style="flex:1;padding:6px;font-size:12px;background:linear-gradient(135deg,#0091d5,#00c8ff);">当前预警</button>
+                <button class="btn" id="tabPredictions" onclick="switchTab('predictions')" style="flex:1;padding:6px;font-size:12px;background:rgba(10,22,40,0.8);color:#8ab4d8;border:1px solid rgba(168,85,247,0.3);">生长预测</button>
+            </div>
             <div class="warning-list" id="warningList">
                 <div class="empty-state"><div class="icon">⚠️</div>暂无预警数据</div>
+            </div>
+            <div class="warning-list" id="predictionList" style="display:none;">
+                <div class="empty-state"><div class="icon">📊</div>暂无生长预测数据</div>
             </div>
         </div>
     </div>
@@ -688,6 +701,88 @@ async function refreshTasks() {
     }
 }
 
+let currentTab = 'warnings';
+
+function switchTab(tab) {
+    currentTab = tab;
+    const btnW = document.getElementById('tabWarnings');
+    const btnP = document.getElementById('tabPredictions');
+    const listW = document.getElementById('warningList');
+    const listP = document.getElementById('predictionList');
+
+    if (tab === 'warnings') {
+        btnW.style.background = 'linear-gradient(135deg,#0091d5,#00c8ff)';
+        btnW.style.color = '#fff';
+        btnW.style.border = 'none';
+        btnP.style.background = 'rgba(10,22,40,0.8)';
+        btnP.style.color = '#8ab4d8';
+        btnP.style.border = '1px solid rgba(168,85,247,0.3)';
+        listW.style.display = 'block';
+        listP.style.display = 'none';
+    } else {
+        btnP.style.background = 'linear-gradient(135deg,#a855f7,#ec4899)';
+        btnP.style.color = '#fff';
+        btnP.style.border = 'none';
+        btnW.style.background = 'rgba(10,22,40,0.8)';
+        btnW.style.color = '#8ab4d8';
+        btnW.style.border = '1px solid rgba(0,200,255,0.3)';
+        listP.style.display = 'block';
+        listW.style.display = 'none';
+    }
+}
+
+function renderPredictionList(predictions) {
+    const container = document.getElementById('predictionList');
+    if (!predictions || predictions.length === 0) {
+        container.innerHTML = '<div class="empty-state"><div class="icon">📊</div>暂无生长预测数据<br><span style="font-size:11px;color:#5a7a9a;">多次巡检积累历史数据后可预测</span></div>';
+        return;
+    }
+
+    const sorted = [...predictions].sort((a, b) => {
+        if (a.is_future_dangerous !== b.is_future_dangerous) {
+            return a.is_future_dangerous ? -1 : 1;
+        }
+        return (b.avg_growth_rate || 0) - (a.avg_growth_rate || 0);
+    });
+
+    container.innerHTML = sorted.map(p => {
+        const diff3 = (p.predicted_3m - p.current_height).toFixed(2);
+        const diff6 = (p.predicted_6m - p.current_height).toFixed(2);
+        const futurePreds = p.future_predictions || [];
+        const hasFutureDanger = futurePreds.some(fp => fp.is_future_dangerous);
+        const riskMonths = futurePreds.length > 0 ? futurePreds[0].risk_progression_months : null;
+        const suggestion = futurePreds.length > 0 && futurePreds[0].suggestion;
+        const badgeClass = hasFutureDanger
+            ? 'background: linear-gradient(135deg,#a855f7,#ec4899);'
+            : 'background: rgba(46,213,115,0.2); color: #2ed573;';
+
+        return `
+            <div class="warning-card ${hasFutureDanger ? 'severe' : 'normal'}" style="border-left-color:${hasFutureDanger ? '#a855f7' : '#2ed573'};">
+                <div class="warning-header">
+                    <span class="warning-level" style="${badgeClass}">
+                        ${hasFutureDanger ? '🔮 潜在风险' : '✅ 生长正常'}
+                    </span>
+                    <span style="font-size:10px;color:#78909c;">树#${p.tree_cluster_id}</span>
+                </div>
+                <div class="warning-type" style="font-size:11px;">
+                    当前高度: <strong style="color:#00c8ff;">${p.current_height.toFixed(2)}m</strong>
+                    · 年生长: <strong style="color:#ffa502;">${(p.avg_growth_rate*100).toFixed(1)}cm</strong>
+                </div>
+                <div style="margin:6px 0;font-size:11px;color:#b0bec5;">
+                    <div style="display:flex;justify-content:space-between;margin-bottom:3px;">
+                        <span style="color:#a855f7;">3月后预测: ${p.predicted_3m.toFixed(2)}m (+${diff3}m)</span>
+                    </div>
+                    <div style="display:flex;justify-content:space-between;">
+                        <span style="color:#ec4899;">6月后预测: ${p.predicted_6m.toFixed(2)}m (+${diff6}m)</span>
+                    </div>
+                </div>
+                ${riskMonths !== null && riskMonths !== undefined ? `<div class="warning-meta"><span style="color:#ec4899;">预计${riskMonths}个月后接近危险阈值</span></div>` : ''}
+                ${suggestion ? `<div style="margin-top:6px;padding:6px 8px;background:rgba(0,0,0,0.3);border-radius:6px;font-size:10px;line-height:1.5;color:#ffd700;">💡 ${suggestion}</div>` : ''}
+            </div>
+        `;
+    }).join('');
+}
+
 function renderTaskList(records) {
     const container = document.getElementById('taskList');
     if (!records || records.length === 0) {
@@ -751,9 +846,13 @@ async function loadInspection(id) {
         document.getElementById('statDanger').textContent = data.statistics.danger_count || 0;
         document.getElementById('statCaution').textContent = data.statistics.caution_count || 0;
         document.getElementById('statNormal').textContent = data.statistics.normal_count || 0;
+        document.getElementById('statFutureDanger').textContent = data.statistics.future_danger_count || 0;
 
         allWarnings = data.warnings || [];
         renderWarningList(allWarnings);
+
+        const futurePredictions = data.future_predictions || [];
+        renderPredictionList(futurePredictions);
 
         document.getElementById('chartPlaceholder')?.remove();
         render3DChart(data);
@@ -926,6 +1025,134 @@ function render3DChart(data) {
         }
     });
 
+    const futurePredictions = data.future_predictions || [];
+    futurePredictions.forEach((fp, idx) => {
+        const futurePreds = fp.future_predictions || [];
+        futurePreds.forEach(pred => {
+            const f3 = pred.future_3m;
+            const f6 = pred.future_6m;
+            const isRisky = pred.is_future_dangerous;
+
+            if (f3 && f3.predicted_tree_top_point) {
+                const currentTree = [
+                    (f3.predicted_tree_top_point[0]),
+                    (f3.predicted_tree_top_point[1]),
+                    (data.tree_clusters.find(t => t.id === fp.tree_cluster_id)?.center?.[2] || f3.predicted_tree_top_point[2] - fp.current_height) || f3.predicted_tree_top_point[2] - 5,
+                ];
+
+                series.push({
+                    type: 'line3D',
+                    name: `3月生长预测`,
+                    coordinateSystem: 'cartesian3D',
+                    lineStyle: {
+                        width: 2,
+                        color: 'rgba(168, 85, 247, 0.65)',
+                        type: 'dashed',
+                    },
+                    data: [currentTree, f3.predicted_tree_top_point],
+                });
+
+                series.push({
+                    type: 'scatter3D',
+                    name: `3月后树梢`,
+                    coordinateSystem: 'cartesian3D',
+                    symbolSize: 10,
+                    itemStyle: {
+                        color: '#a855f7',
+                        opacity: 0.9,
+                    },
+                    label: {
+                        show: isRisky,
+                        formatter: `3月后 ${f3.predicted_clearance_3d?.toFixed(1)}m`,
+                        textStyle: { color: '#a855f7', fontSize: 10, backgroundColor: 'rgba(168,85,247,0.25)', padding: [2, 4], borderRadius: 3 },
+                        position: 'top',
+                    },
+                    data: [f3.predicted_tree_top_point],
+                });
+
+                if (f3.below_safety_threshold && f3.closest_line_point) {
+                    series.push({
+                        type: 'line3D',
+                        name: `3月后危险交点`,
+                        coordinateSystem: 'cartesian3D',
+                        lineStyle: {
+                            width: 3,
+                            color: 'rgba(236, 72, 153, 0.9)',
+                            type: 'dashed',
+                        },
+                        effect: {
+                            show: true,
+                            period: 5,
+                            trailWidth: 0.4,
+                            trailLength: 0.25,
+                            trailOpacity: 0.8,
+                            symbol: 'arrow',
+                            symbolSize: 6,
+                        },
+                        data: [f3.predicted_tree_top_point, f3.closest_line_point],
+                    });
+                }
+            }
+
+            if (f6 && f6.predicted_tree_top_point) {
+                if (f3 && f3.predicted_tree_top_point) {
+                    series.push({
+                        type: 'line3D',
+                        name: `6月生长预测`,
+                        coordinateSystem: 'cartesian3D',
+                        lineStyle: {
+                            width: 2,
+                            color: 'rgba(236, 72, 153, 0.7)',
+                            type: 'dashed',
+                        },
+                        data: [f3.predicted_tree_top_point, f6.predicted_tree_top_point],
+                    });
+                }
+
+                series.push({
+                    type: 'scatter3D',
+                    name: `6月后树梢`,
+                    coordinateSystem: 'cartesian3D',
+                    symbolSize: 14,
+                    itemStyle: {
+                        color: '#ec4899',
+                        opacity: 0.95,
+                    },
+                    label: {
+                        show: isRisky || f6.below_safety_threshold,
+                        formatter: `6月后 ${f6.predicted_clearance_3d?.toFixed(1)}m`,
+                        textStyle: { color: '#fff', fontSize: 11, backgroundColor: 'rgba(236,72,153,0.9)', padding: [3, 6], borderRadius: 4 },
+                        position: 'top',
+                    },
+                    data: [f6.predicted_tree_top_point],
+                });
+
+                if (f6.below_safety_threshold && f6.closest_line_point) {
+                    series.push({
+                        type: 'line3D',
+                        name: `6月后危险交点⚠️`,
+                        coordinateSystem: 'cartesian3D',
+                        lineStyle: {
+                            width: 4,
+                            color: 'rgba(236, 72, 153, 0.95)',
+                            type: 'dashed',
+                        },
+                        effect: {
+                            show: true,
+                            period: 3,
+                            trailWidth: 0.6,
+                            trailLength: 0.35,
+                            trailOpacity: 1,
+                            symbol: 'arrow',
+                            symbolSize: 8,
+                        },
+                        data: [f6.predicted_tree_top_point, f6.closest_line_point],
+                    });
+                }
+            }
+        });
+    });
+
     const option = {
         backgroundColor: 'transparent',
         tooltip: {
@@ -1002,6 +1229,36 @@ async function openWarningModal(warningId) {
 
         const levelText = { severe: '🔴 严重', danger: '🟠 危险', caution: '🟡 注意', normal: '🟢 安全' }[w.warning_level];
 
+        let growthHtml = '';
+        try {
+            if (w.inspection_id && w.tree_cluster_id) {
+                const predResp = await fetch(`${API_BASE}/api/inspection/${w.inspection_id}/visualization`);
+                const predData = await predResp.json();
+                const treePred = (predData.future_predictions || []).find(p => p.tree_cluster_id === w.tree_cluster_id);
+
+                if (treePred) {
+                    const futurePreds = treePred.future_predictions || [];
+                    const mainPred = futurePreds[0];
+                    const riskMonths = mainPred ? mainPred.risk_progression_months : null;
+                    const suggestion = mainPred ? mainPred.suggestion : treePred.suggestion;
+                    const f3 = mainPred ? mainPred.future_3m : null;
+                    const f6 = mainPred ? mainPred.future_6m : null;
+
+                    growthHtml = `
+                        <div style="margin-top:12px;padding:12px;background:linear-gradient(135deg, rgba(168,85,247,0.1), rgba(236,72,153,0.1));border:1px solid rgba(168,85,247,0.3);border-radius:10px;">
+                            <div style="color:#a855f7;font-weight:600;font-size:13px;margin-bottom:8px;">🔮 树木生长预测</div>
+                            <div class="detail-row" style="padding:4px 0;"><span class="k">当前高度</span><span class="v">${treePred.current_height?.toFixed(2)} m</span></div>
+                            <div class="detail-row" style="padding:4px 0;"><span class="k">年均生长速度</span><span class="v" style="color:#ffa502;">${(treePred.avg_growth_rate * 100).toFixed(1)} cm/年</span></div>
+                            ${f3 ? `<div class="detail-row" style="padding:4px 0;"><span class="k">3个月后预测高度</span><span class="v" style="color:#a855f7;">${f3.predicted_tree_height?.toFixed(2)} m (净空${f3.predicted_clearance_3d?.toFixed(2)}m)</span></div>` : ''}
+                            ${f6 ? `<div class="detail-row" style="padding:4px 0;"><span class="k">6个月后预测高度</span><span class="v" style="color:#ec4899;">${f6.predicted_tree_height?.toFixed(2)} m (净空${f6.predicted_clearance_3d?.toFixed(2)}m)</span></div>` : ''}
+                            ${riskMonths !== null && riskMonths !== undefined ? `<div class="detail-row" style="padding:4px 0;"><span class="k">预计风险时间</span><span class="v" style="color:#ec4899;">${riskMonths}个月后</span></div>` : ''}
+                            ${suggestion ? `<div style="margin-top:8px;padding:8px;background:rgba(0,0,0,0.3);border-radius:6px;font-size:11px;line-height:1.6;color:#ffd700;">💡 ${suggestion}</div>` : ''}
+                        </div>
+                    `;
+                }
+            }
+        } catch (e) {}
+
         document.getElementById('modalContent').innerHTML = `
             <div class="detail-row"><span class="k">预警等级</span><span class="v" style="color:${{severe:'#ff4757',danger:'#ff6b6b',caution:'#ffa502',normal:'#2ed573'}[w.warning_level]}">${levelText}</span></div>
             <div class="detail-row"><span class="k">预警类型</span><span class="v">${w.warning_type || '-'}</span></div>
@@ -1017,6 +1274,7 @@ async function openWarningModal(warningId) {
             <div style="margin-top:12px;padding:10px;background:rgba(0,0,0,0.3);border-radius:8px;font-size:12px;line-height:1.6;color:#b0bec5;">
                 <strong style="color:#00c8ff;">处置建议：</strong><br>${w.suggestion || '暂无建议'}
             </div>
+            ${growthHtml}
         `;
 
         document.getElementById('warningModal').classList.add('active');

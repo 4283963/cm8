@@ -8,6 +8,7 @@ from backend.core.database import engine, Base
 from backend.models import models
 from backend.routers.inspection_router import router as inspection_router
 from backend.routers.warning_router import router as warning_router
+from backend.routers.tree_growth_router import router as tree_growth_router
 
 Base.metadata.create_all(bind=engine)
 
@@ -29,6 +30,7 @@ app.add_middleware(
 
 app.include_router(inspection_router)
 app.include_router(warning_router)
+app.include_router(tree_growth_router)
 
 frontend_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "frontend")
 if os.path.exists(frontend_dir):

@@ -6,7 +6,6 @@ import logging
 
 logger = logging.getLogger(__name__)
 
-
 SAFETY_THRESHOLDS = {
     "110kV": {
         "threshold_vertical": 3.0,
@@ -280,6 +279,153 @@ class ClearanceDistanceCalculator:
             recs.append("线路状态良好，建议按正常周期巡检")
         recs.append(f"参考标准：{self.voltage_level}线路三维安全距离不小于{self.threshold_3d}m")
         return recs
+
+    def predict_future_distances(
+        self,
+        tree_clusters_with_growth: List[Dict],
+        power_line_clusters: List[Dict],
+        distance_results: List["DistanceResult"],
+        predictions_by_tree: Dict[int, object],
+    ) -> List[Dict]:
+        """
+        基于树木生长预测，计算未来各时间点的距离和危险交点
+
+        参数:
+            tree_clusters_with_growth: 包含生长预测的树木聚类列表
+            power_line_clusters: 高压线聚类列表
+            distance_results: 当前距离计算结果
+            predictions_by_tree: 树木生长预测结果 {tree_cluster_id: GrowthPrediction }
+
+        返回:
+            未来危险预测列表，包含3个月/6个月的预测距离和危险点
+        """
+        future_predictions = []
+
+        if not tree_clusters_with_growth or not power_line_clusters:
+            return future_predictions
+
+        try:
+            from backend.algorithms.tree_growth_predictor import TreeGrowthPredictor
+            predictor = TreeGrowthPredictor()
+
+            for tree in tree_clusters_with_growth:
+                try:
+                    tree_id = tree.get("cluster_id")
+                    prediction = predictions_by_tree.get(tree_id) if predictions_by_tree else tree.get("prediction")
+
+                    if prediction is None:
+                        continue
+
+                    tree_center = np.array([
+                        tree.get("center_x", 0),
+                        tree.get("center_y", 0),
+                        tree.get("top_z", 0),
+                    ])
+                    current_top_z = tree.get("top_z", 0)
+                    current_height = tree.get("tree_height", 0)
+                    base_z = tree.get("base_z", 0)
+
+                    for line in power_line_clusters:
+                        try:
+                            line_phase = line.get("phase")
+                            line_points = line.get("points", np.array([]))
+                            if len(line_points) == 0:
+                                continue
+
+                            current_result = None
+                            for dr in distance_results:
+                                if dr.tree_cluster_id == tree_id and dr.power_line_phase == line_phase:
+                                    current_result = dr
+                                    break
+
+                            current_clearance = (
+                                current_result.clearance_distance_3d
+                                if current_result
+                                else self.threshold_3d + 5
+                            )
+
+                            future_result = predictor.predict_tree_line_future_intersection(
+                                tree_center=tree_center,
+                                line_points=np.array(line_points),
+                                current_top_z=current_top_z,
+                                current_clearance=current_clearance,
+                                prediction=prediction,
+                                safety_threshold=self.threshold_3d,
+                            )
+
+                            if not future_result:
+                                continue
+
+                            risk_months, is_future_dangerous = predictor.estimate_risk_timeline(
+                                prediction=prediction,
+                                current_clearance=current_clearance,
+                                safety_threshold=self.threshold_3d,
+                                line_height=float(np.mean(line_points[:, 2]) if len(line_points) > 0 else 0),
+                                tree_base_height=base_z,
+                            )
+
+                            future_entry = {
+                                "tree_cluster_id": tree_id,
+                                "tree_global_id": tree.get("tree_global_id"),
+                                "power_line_phase": line_phase,
+                                "current_clearance": round(current_clearance, 3),
+                                "safety_threshold": self.threshold_3d,
+                                "avg_growth_rate": prediction.avg_growth_rate,
+                                "monthly_growth_rate": prediction.monthly_growth_rate,
+                                "risk_progression_months": risk_months,
+                                "is_future_dangerous": is_future_dangerous,
+                                "future_3m": future_result.get(3),
+                                "future_6m": future_result.get(6),
+                                "future_12m": future_result.get(12),
+                            }
+
+                            if is_future_dangerous or any(
+                                f.get("below_safety_threshold", False)
+                                for f in [future_result.get(3), future_result.get(6), future_result.get(12)]
+                                if f
+                            ):
+                                suggestion = self._generate_future_suggestion(
+                                    future_entry, prediction
+                                )
+                                future_entry["suggestion"] = suggestion
+
+                            future_predictions.append(future_entry)
+
+                        except Exception as e:
+                            logger.error(f"未来距离预测失败 (树#{tree_id} vs {line_phase}相): {e}")
+                            continue
+
+                except Exception as e:
+                    logger.error(f"处理树木#{tree_id}未来预测失败: {e}")
+                    continue
+
+        except Exception as e:
+            logger.error(f"未来预测整体失败: {e}")
+
+        return future_predictions
+
+    def _generate_future_suggestion(self, future_entry: Dict, prediction=None) -> str:
+        risk_months = future_entry.get("risk_progression_months")
+        growth_rate = future_entry.get("avg_growth_rate", 0)
+        phase = future_entry.get("power_line_phase")
+
+        if risk_months is None:
+            return f"建议持续关注树木生长，定期巡检"
+
+        if risk_months <= 3:
+            return (
+                f"紧急！按年均{growth_rate:.2f}m的生长速度，预计{risk_months}个月后树线距离将低于安全阈值，强烈建议当月立即安排修剪，避免雨季大风季前完成处理，消除重大安全隐患"
+            )
+        elif risk_months <= 6:
+            return (
+                f"注意！按当前树木年均生长{growth_rate:.2f}m，预计{risk_months}个月后可能接近危险阈值，建议纳入季度修剪计划，下一次巡检时重点关注，大风天气加强监测"
+            )
+        elif risk_months <= 12:
+            return (
+                f"该树木存在潜在生长风险，预计{risk_months}个月后可能接近安全阈值，建议列入年度维护计划"
+            )
+        else:
+            return f"树木生长正常，按正常周期巡检即可"
 
 
 def get_available_safety_thresholds() -> List[Dict]:
