@@ -81,6 +81,29 @@ def process_inspection(
     record.status = "processing"
     db.commit()
 
+    processing_warnings = []
+    denoise_stats = None
+    filter_stats = {
+        "total_points": 0,
+        "kept_points": 0,
+        "ground_points": 0,
+        "power_line_points": 0,
+        "tree_points": 0,
+        "warning": "not_started",
+    }
+    line_clusters = []
+    tree_clusters = []
+    distance_results = []
+    summary_report = {
+        "overall_risk_level": "未知",
+        "severe_count": 0,
+        "danger_count": 0,
+        "caution_count": 0,
+        "normal_count": 0,
+        "warning": "calculation_skipped",
+    }
+    warning_count = 0
+
     try:
         import json
         raw_file_path = f"backend/data/raw/inspection_{inspection_id}_raw.json"
@@ -89,6 +112,29 @@ def process_inspection(
 
         point_cloud_list = raw_data.get("point_cloud", [])
         infrared_matrix = raw_data.get("infrared_matrix")
+
+        if len(point_cloud_list) == 0:
+            processing_warnings.append("点云数据为空")
+            record.status = "completed_with_warnings"
+            record.remark = "警告: 点云数据为空，无法进行完整分析"
+            record.filtered_points = 0
+            record.warning_count = 0
+            db.commit()
+            db.refresh(record)
+            return {
+                "message": "处理完成（含警告）",
+                "inspection_id": inspection_id,
+                "status": record.status,
+                "warnings": processing_warnings,
+                "statistics": {
+                    "filter": filter_stats,
+                    "denoise": denoise_stats,
+                    "summary_report": summary_report,
+                },
+                "line_count": 0,
+                "tree_cluster_count": 0,
+                "warning_count": 0,
+            }
 
         points_array = []
         for pt in point_cloud_list:
@@ -102,124 +148,175 @@ def process_inspection(
             points_array.append(row)
         points_np = np.array(points_array, dtype=np.float64)
 
-        denoise_stats = None
-        if infrared_matrix:
-            _, denoise_stats = denoise_infrared_files(
-                [infrared_matrix], strength=config.denoise_strength
+        try:
+            if infrared_matrix:
+                _, denoise_stats = denoise_infrared_files(
+                    [infrared_matrix], strength=config.denoise_strength
+                )
+                if denoise_stats.get("failed_files", 0) > 0:
+                    processing_warnings.append(
+                        f"红外降噪: {denoise_stats['failed_files']}个文件处理失败"
+                    )
+        except Exception as e:
+            processing_warnings.append(f"红外降噪模块异常，已跳过: {str(e)}")
+            denoise_stats = {"error": str(e), "skipped": True}
+
+        try:
+            pc_filter = PointCloudFilter(
+                min_tree_height=config.min_tree_height,
+                max_weed_height=config.max_weed_height,
+                bird_filter_radius=config.bird_filter_radius,
+                min_bird_cluster=config.min_bird_cluster,
             )
+            filtered_points, filter_stats = pc_filter.filter_point_cloud(points_np)
 
-        pc_filter = PointCloudFilter(
-            min_tree_height=config.min_tree_height,
-            max_weed_height=config.max_weed_height,
-            bird_filter_radius=config.bird_filter_radius,
-            min_bird_cluster=config.min_bird_cluster,
-        )
-        filtered_points, filter_stats = pc_filter.filter_point_cloud(points_np)
+            if filter_stats.get("warning"):
+                processing_warnings.append(f"点云滤波: {filter_stats['warning']}")
 
-        ground_mask = filtered_points[:, 3] == 2
-        line_mask = filtered_points[:, 3] == 11
-        tree_mask = filtered_points[:, 3] == 5
+            if len(filtered_points) == 0:
+                processing_warnings.append("点云滤波后无有效数据，后续分析跳过")
+            else:
+                ground_mask = filtered_points[:, 3] == 2
+                line_mask = filtered_points[:, 3] == 11
+                tree_mask = filtered_points[:, 3] == 5
+                line_points = filtered_points[line_mask][:, :4]
+                tree_points = filtered_points[tree_mask][:, :4]
 
-        line_points = filtered_points[line_mask][:, :4]
-        tree_points = filtered_points[tree_mask][:, :4]
+                try:
+                    line_clusters = cluster_power_line_points(line_points)
+                except Exception as e:
+                    processing_warnings.append(f"高压线聚类失败，已跳过: {str(e)}")
+                    line_clusters = []
 
-        line_clusters = cluster_power_line_points(line_points)
-        tree_labels, tree_clusters = cluster_tree_points(tree_points)
+                try:
+                    tree_labels, tree_clusters = cluster_tree_points(tree_points)
+                except Exception as e:
+                    processing_warnings.append(f"树木聚类失败，已跳过: {str(e)}")
+                    tree_clusters = []
 
-        calculator = ClearanceDistanceCalculator(
-            voltage_level=config.voltage_level,
-            custom_threshold=config.custom_safety_distance,
-        )
-        distance_results = calculator.compute_tree_line_distances(
-            tree_clusters, line_clusters
-        )
-        summary_report = calculator.generate_summary_report(distance_results)
+                try:
+                    calculator = ClearanceDistanceCalculator(
+                        voltage_level=config.voltage_level,
+                        custom_threshold=config.custom_safety_distance,
+                    )
+                    distance_results = calculator.compute_tree_line_distances(
+                        tree_clusters, line_clusters
+                    )
+                    summary_report = calculator.generate_summary_report(distance_results)
+                except Exception as e:
+                    processing_warnings.append(f"距离计算失败，已跳过: {str(e)}")
+                    summary_report = {"error": str(e), "skipped": True}
+
+        except Exception as e:
+            processing_warnings.append(f"点云处理主流程异常: {str(e)}")
+            filter_stats = {"error": str(e), "warning": "fatal_error"}
 
         for lc in line_clusters:
-            power_line = models.PowerLine(
-                inspection_id=inspection_id,
-                line_phase=lc["phase"],
-                voltage_level=config.voltage_level,
-                point_count=lc["point_count"],
-                min_height=lc["min_height"],
-                max_height=lc["max_height"],
-                avg_height=lc["avg_height"],
-            )
-            db.add(power_line)
-            db.flush()
+            try:
+                power_line = models.PowerLine(
+                    inspection_id=inspection_id,
+                    line_phase=lc["phase"],
+                    voltage_level=config.voltage_level,
+                    point_count=lc["point_count"],
+                    min_height=lc["min_height"],
+                    max_height=lc["max_height"],
+                    avg_height=lc["avg_height"],
+                )
+                db.add(power_line)
+                db.flush()
 
-            pts = lc["points"]
-            for seq, pt in enumerate(pts):
-                db.add(models.PowerLinePoint(
-                    line_id=power_line.id,
-                    x=float(pt[0]),
-                    y=float(pt[1]),
-                    z=float(pt[2]),
-                    sequence=seq,
-                ))
+                pts = lc["points"]
+                for seq, pt in enumerate(pts):
+                    db.add(models.PowerLinePoint(
+                        line_id=power_line.id,
+                        x=float(pt[0]),
+                        y=float(pt[1]),
+                        z=float(pt[2]),
+                        sequence=seq,
+                    ))
+            except Exception as e:
+                processing_warnings.append(f"保存高压线{lc.get('phase')}数据失败: {e}")
+                db.rollback()
 
         for tc in tree_clusters:
-            tree_cluster = models.TreeCluster(
-                inspection_id=inspection_id,
-                cluster_id=tc["cluster_id"],
-                point_count=tc["point_count"],
-                center_x=tc["center_x"],
-                center_y=tc["center_y"],
-                top_z=tc["top_z"],
-                base_z=tc["base_z"],
-                tree_height=tc["tree_height"],
-                crown_radius=tc["crown_radius"],
-            )
-            db.add(tree_cluster)
-            db.flush()
+            try:
+                tree_cluster = models.TreeCluster(
+                    inspection_id=inspection_id,
+                    cluster_id=tc["cluster_id"],
+                    point_count=tc["point_count"],
+                    center_x=tc["center_x"],
+                    center_y=tc["center_y"],
+                    top_z=tc["top_z"],
+                    base_z=tc["base_z"],
+                    tree_height=tc["tree_height"],
+                    crown_radius=tc["crown_radius"],
+                )
+                db.add(tree_cluster)
+                db.flush()
 
-            pts = tc["points"]
-            sample_size = min(len(pts), 200)
-            sample_indices = np.random.choice(len(pts), sample_size, replace=False) if len(pts) > sample_size else np.arange(len(pts))
-            for idx in sample_indices:
-                pt = pts[idx]
-                db.add(models.TreePoint(
-                    cluster_id=tree_cluster.id,
-                    x=float(pt[0]),
-                    y=float(pt[1]),
-                    z=float(pt[2]),
-                ))
+                pts = tc["points"]
+                sample_size = min(len(pts), 200)
+                if len(pts) > sample_size:
+                    sample_indices = np.random.choice(len(pts), sample_size, replace=False)
+                else:
+                    sample_indices = np.arange(len(pts))
+                for idx in sample_indices:
+                    pt = pts[idx]
+                    db.add(models.TreePoint(
+                        cluster_id=tree_cluster.id,
+                        x=float(pt[0]),
+                        y=float(pt[1]),
+                        z=float(pt[2]),
+                    ))
+            except Exception as e:
+                processing_warnings.append(f"保存树木#{tc.get('cluster_id')}数据失败: {e}")
+                db.rollback()
 
         warning_count = 0
         for dr in distance_results:
-            if dr.warning_level in ["severe", "danger", "caution"]:
-                warning_count += 1
-                warning = models.SafetyWarning(
-                    inspection_id=inspection_id,
-                    warning_level=dr.warning_level,
-                    warning_type=dr.warning_type,
-                    power_line_phase=dr.power_line_phase,
-                    tree_cluster_id=dr.tree_cluster_id,
-                    clearance_distance=dr.clearance_distance_3d,
-                    safety_threshold=dr.safety_threshold,
-                    margin=dr.margin,
-                    closest_line_point_x=float(dr.closest_line_point[0]),
-                    closest_line_point_y=float(dr.closest_line_point[1]),
-                    closest_line_point_z=float(dr.closest_line_point[2]),
-                    closest_tree_point_x=float(dr.closest_tree_point[0]),
-                    closest_tree_point_y=float(dr.closest_tree_point[1]),
-                    closest_tree_point_z=float(dr.closest_tree_point[2]),
-                    suggestion=dr.suggestion,
-                )
-                db.add(warning)
+            try:
+                if dr.warning_level in ["severe", "danger", "caution"]:
+                    warning_count += 1
+                    warning = models.SafetyWarning(
+                        inspection_id=inspection_id,
+                        warning_level=dr.warning_level,
+                        warning_type=dr.warning_type,
+                        power_line_phase=dr.power_line_phase,
+                        tree_cluster_id=dr.tree_cluster_id,
+                        clearance_distance=dr.clearance_distance_3d,
+                        safety_threshold=dr.safety_threshold,
+                        margin=dr.margin,
+                        closest_line_point_x=float(dr.closest_line_point[0]),
+                        closest_line_point_y=float(dr.closest_line_point[1]),
+                        closest_line_point_z=float(dr.closest_line_point[2]),
+                        closest_tree_point_x=float(dr.closest_tree_point[0]),
+                        closest_tree_point_y=float(dr.closest_tree_point[1]),
+                        closest_tree_point_z=float(dr.closest_tree_point[2]),
+                        suggestion=dr.suggestion,
+                    )
+                    db.add(warning)
+            except Exception as e:
+                processing_warnings.append(f"保存预警数据失败: {e}")
 
-        record.status = "completed"
-        record.filtered_points = int(filter_stats["kept_points"])
+        if processing_warnings:
+            record.status = "completed_with_warnings"
+            record.remark = f"处理完成，有{len(processing_warnings)}条警告: {'; '.join(processing_warnings[:3])}"
+        else:
+            record.status = "completed"
+
+        record.filtered_points = int(filter_stats.get("kept_points", 0))
         record.warning_count = warning_count
-        record.remark = f"降噪率: {denoise_stats['aggregated_noise_reduction']*100:.1f}%" if denoise_stats else ""
+        if denoise_stats and "aggregated_noise_reduction" in denoise_stats:
+            record.remark = (record.remark or "") + f" 降噪率: {denoise_stats['aggregated_noise_reduction']*100:.1f}%"
 
         db.commit()
         db.refresh(record)
 
         return {
-            "message": "处理完成",
+            "message": "处理完成" + ("（含警告）" if processing_warnings else ""),
             "inspection_id": inspection_id,
             "status": record.status,
+            "warnings": processing_warnings,
             "statistics": {
                 "filter": filter_stats,
                 "denoise": denoise_stats,
@@ -231,10 +328,15 @@ def process_inspection(
         }
 
     except Exception as e:
+        import traceback
+        error_detail = f"{type(e).__name__}: {str(e)}"
         record.status = "failed"
-        record.remark = str(e)
+        record.remark = error_detail
         db.commit()
-        raise HTTPException(status_code=500, detail=f"处理失败: {str(e)}")
+        raise HTTPException(
+            status_code=500,
+            detail=f"处理失败: {error_detail}",
+        )
 
 
 @router.get("/list", response_model=List[schemas.InspectionRecordSchema])

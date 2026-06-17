@@ -2,6 +2,9 @@ import numpy as np
 import pandas as pd
 from typing import Tuple, List, Dict, Optional
 from dataclasses import dataclass
+import logging
+
+logger = logging.getLogger(__name__)
 
 
 SAFETY_THRESHOLDS = {
@@ -78,40 +81,62 @@ class ClearanceDistanceCalculator:
     ) -> List[DistanceResult]:
         results = []
 
-        for tree in tree_clusters:
-            tree_points = tree.get("points", None)
-            if tree_points is None or len(tree_points) == 0:
-                continue
+        if not tree_clusters or not power_line_clusters:
+            logger.warning("树木或高压线聚类为空，无法计算距离")
+            return results
 
-            for line in power_line_clusters:
-                line_points = line.get("points", None)
-                if line_points is None or len(line_points) == 0:
+        for tree in tree_clusters:
+            try:
+                tree_points = tree.get("points", None)
+                if tree_points is None or len(tree_points) == 0:
+                    logger.debug(f"树木聚类 {tree.get('cluster_id')} 无点云，跳过")
                     continue
 
-                dist_3d, dist_vertical, dist_horizontal, closest_line_pt, closest_tree_pt = (
-                    self._point_cloud_to_point_cloud_distance(tree_points, line_points)
-                )
+                for line in power_line_clusters:
+                    try:
+                        line_points = line.get("points", None)
+                        if line_points is None or len(line_points) == 0:
+                            logger.debug(f"线路 {line.get('phase')} 无点云，跳过")
+                            continue
 
-                margin = dist_3d - self.threshold_3d
-                warning_level, warning_type, suggestion = self._classify_warning(
-                    dist_3d, dist_vertical, dist_horizontal, tree, line
-                )
+                        dist_3d, dist_vertical, dist_horizontal, closest_line_pt, closest_tree_pt = (
+                            self._point_cloud_to_point_cloud_distance(tree_points, line_points)
+                        )
 
-                result = DistanceResult(
-                    tree_cluster_id=tree["cluster_id"],
-                    power_line_phase=line["phase"],
-                    clearance_distance_3d=round(dist_3d, 3),
-                    clearance_distance_vertical=round(dist_vertical, 3),
-                    clearance_distance_horizontal=round(dist_horizontal, 3),
-                    safety_threshold=self.threshold_3d,
-                    margin=round(margin, 3),
-                    warning_level=warning_level,
-                    warning_type=warning_type,
-                    closest_line_point=closest_line_pt,
-                    closest_tree_point=closest_tree_pt,
-                    suggestion=suggestion,
-                )
-                results.append(result)
+                        if np.isnan(dist_3d) or np.isinf(dist_3d) or dist_3d < 0:
+                            logger.warning(f"计算出无效距离: {dist_3d}，跳过该对")
+                            continue
+
+                        margin = dist_3d - self.threshold_3d
+                        warning_level, warning_type, suggestion = self._classify_warning(
+                            dist_3d, dist_vertical, dist_horizontal, tree, line
+                        )
+
+                        result = DistanceResult(
+                            tree_cluster_id=tree["cluster_id"],
+                            power_line_phase=line["phase"],
+                            clearance_distance_3d=round(dist_3d, 3),
+                            clearance_distance_vertical=round(dist_vertical, 3),
+                            clearance_distance_horizontal=round(dist_horizontal, 3),
+                            safety_threshold=self.threshold_3d,
+                            margin=round(margin, 3),
+                            warning_level=warning_level,
+                            warning_type=warning_type,
+                            closest_line_point=closest_line_pt,
+                            closest_tree_point=closest_tree_pt,
+                            suggestion=suggestion,
+                        )
+                        results.append(result)
+
+                    except Exception as e:
+                        logger.error(
+                            f"计算距离时出错 (树#{tree.get('cluster_id')} vs {line.get('phase')}相): {e}"
+                        )
+                        continue
+
+            except Exception as e:
+                logger.error(f"处理树木聚类 {tree.get('cluster_id')} 时出错: {e}")
+                continue
 
         results.sort(key=lambda r: r.clearance_distance_3d)
         return results
